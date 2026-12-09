@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useState, ReactNode, createContext, useContext } from 'react';
-import { Ticket, TicketPriority, TicketStatus } from '@/types/ticket';
-import { UserProfile, AppPreferences } from '@/types/technician';
-import { initialTickets } from '@/data/mockTickets';
-import { technicians as localTechnicians } from '@/data/technicians';
-import { defaultProfile, defaultPreferences } from '@/data/defaults';
-import { supabase } from '@/lib/supabase';
-import { rowToTicket, TicketRow, CommentRow, ActivityRow } from '@/lib/ticketMapper';
+import { useCallback, useEffect, useState, ReactNode, createContext, useContext } from "react";
+import { Ticket, TicketPriority, TicketStatus } from "@/types/ticket";
+import { UserProfile, AppPreferences } from "@/types/technician";
+import { initialTickets } from "@/data/mockTickets";
+import { technicians as localTechnicians } from "@/data/technicians";
+import { defaultProfile, defaultPreferences } from "@/data/defaults";
+import { supabase } from "@/lib/supabase";
+import { rowToTicket, TicketRow, CommentRow, ActivityRow } from "@/lib/ticketMapper";
 
-const PROFILE_KEY = 'helpdesk.profile.v1';
-const PREFS_KEY = 'helpdesk.preferences.v1';
+const PROFILE_KEY = "helpdesk.profile.v1";
+const PREFS_KEY = "helpdesk.preferences.v1";
 
 function loadJSON<T>(key: string, fallback: T): T {
   try {
@@ -32,15 +32,7 @@ interface DataContextValue {
   profile: UserProfile;
   preferences: AppPreferences;
   getTicket: (id: string) => Ticket | undefined;
-  createTicket: (input: {
-    title: string;
-    description: string;
-    category: string;
-    priority: TicketPriority;
-    status: TicketStatus;
-    assigneeId: string | null;
-    reporter: string;
-  }) => Promise<Ticket>;
+  createTicket: (input: { title: string; description: string; category: string; priority: TicketPriority; status: TicketStatus; assigneeId: string | null; reporter: string }) => Promise<Ticket>;
   updateTicket: (id: string, changes: Partial<Ticket>) => Promise<void>;
   deleteTicket: (id: string) => Promise<void>;
   addComment: (id: string, content: string) => Promise<void>;
@@ -69,18 +61,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const fetchAll = useCallback(async () => {
     const [ticketRes, commentRes, activityRes, techRes] = await Promise.all([
-      supabase.from('tickets').select('*').order('created_at', { ascending: false }),
-      supabase.from('ticket_comments').select('*'),
-      supabase.from('ticket_activity').select('*'),
-      supabase.from('technicians').select('*').order('id'),
+      supabase.from("tickets").select("*").order("created_at", { ascending: false }),
+      supabase.from("ticket_comments").select("*"),
+      supabase.from("ticket_activity").select("*"),
+      supabase.from("technicians").select("*").order("id"),
     ]);
     if (ticketRes.error || commentRes.error || activityRes.error || techRes.error) {
-      throw (
-        ticketRes.error ??
-        commentRes.error ??
-        activityRes.error ??
-        techRes.error
-      );
+      throw ticketRes.error ?? commentRes.error ?? activityRes.error ?? techRes.error;
     }
     const rows = ticketRes.data as TicketRow[];
     setTechnicians((techRes.data as TechnicianRow[]).length > 0 ? (techRes.data as TechnicianRow[]) : localTechnicians);
@@ -94,8 +81,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         await fetchAll();
       } catch (err) {
         if (!cancelled) {
-          setError('Could not reach the database. Showing saved data instead.');
-          const cached = loadJSON<Ticket[]>('helpdesk.tickets.cache.v1', initialTickets);
+          setError("Could not reach the database. Showing saved data instead.");
+          const cached = loadJSON<Ticket[]>("helpdesk.tickets.cache.v1", initialTickets);
           setTickets(cached);
         }
       } finally {
@@ -113,29 +100,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (tickets.length > 0) {
-      saveJSON('helpdesk.tickets.cache.v1', tickets);
+      saveJSON("helpdesk.tickets.cache.v1", tickets);
     }
   }, [tickets]);
 
-  const getTicket = useCallback(
-    (id: string) => tickets.find((t) => t.id === id),
-    [tickets],
-  );
+  const getTicket = useCallback((id: string) => tickets.find((t) => t.id === id), [tickets]);
 
-  const createTicket: DataContextValue['createTicket'] = useCallback(
+  const createTicket: DataContextValue["createTicket"] = useCallback(
     async (input) => {
       const nowIso = new Date().toISOString();
-      const { data: existing } = await supabase.from('tickets').select('id');
-      const ids = (existing ?? []).map((r: { id: string }) => r.id);
-      const maxExisting = ids.reduce((acc: number, id: string) => {
-        const n = Number(id.replace('TKT-', ''));
-        return Number.isNaN(n) ? acc : Math.max(acc, n);
-      }, 1041);
-      const newId = `TKT-${String(maxExisting + 1).padStart(4, '0')}`;
+      // The database generates the ticket id (TKT-xxxx) from a sequence.
       const { data: inserted, error: insertError } = await supabase
-        .from('tickets')
+        .from("tickets")
         .insert({
-          id: newId,
           title: input.title,
           description: input.description,
           category: input.category,
@@ -147,22 +124,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
         .select()
         .single();
       if (insertError) throw insertError;
-      await supabase.from('ticket_activity').insert({
-        ticket_id: newId,
-        type: 'created',
-        message: 'created the ticket',
+      const created = inserted as TicketRow;
+
+      const { error: activityError } = await supabase.from("ticket_activity").insert({
+        ticket_id: created.id,
+        type: "created",
+        message: "created the ticket",
         actor: input.reporter,
       });
+      if (activityError) console.error("Could not log ticket activity:", activityError);
+
       await fetchAll();
       return rowToTicket(
-        inserted as TicketRow,
+        created,
         [],
         [
           {
-            id: 'local',
-            ticket_id: newId,
-            type: 'created',
-            message: 'created the ticket',
+            id: "local",
+            ticket_id: created.id,
+            type: "created",
+            message: "created the ticket",
             actor: input.reporter,
             created_at: nowIso,
           },
@@ -171,20 +152,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [fetchAll],
   );
-
   const updateTicket = useCallback(
     async (id: string, changes: Partial<Ticket>) => {
       const current = tickets.find((t) => t.id === id);
       if (!current) return;
       const nowIso = new Date().toISOString();
       const dbChanges: Record<string, unknown> = { updated_at: nowIso };
-      const newActivity: Ticket['activity'] = [];
+      const newActivity: Ticket["activity"] = [];
 
       if (changes.status && changes.status !== current.status) {
         dbChanges.status = changes.status;
         newActivity.push({
           id: `opt-${nowIso}-s`,
-          type: 'status',
+          type: "status",
           message: `changed status from ${current.status} to ${changes.status}`,
           actor: profile.name,
           createdAt: nowIso,
@@ -194,7 +174,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         dbChanges.priority = changes.priority;
         newActivity.push({
           id: `opt-${nowIso}-p`,
-          type: 'priority',
+          type: "priority",
           message: `changed priority from ${current.priority} to ${changes.priority}`,
           actor: profile.name,
           createdAt: nowIso,
@@ -202,37 +182,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       if (changes.assigneeId !== undefined && changes.assigneeId !== current.assigneeId) {
         dbChanges.assignee_id = changes.assigneeId;
-        const name =
-          technicians.find((tech) => tech.id === changes.assigneeId)?.name ?? 'Unassigned';
+        const name = technicians.find((tech) => tech.id === changes.assigneeId)?.name ?? "Unassigned";
         newActivity.push({
           id: `opt-${nowIso}-a`,
-          type: 'assignment',
+          type: "assignment",
           message: `assigned the ticket to ${name}`,
           actor: profile.name,
           createdAt: nowIso,
         });
       }
-      for (const key of ['title', 'description', 'category', 'reporter'] as const) {
+      for (const key of ["title", "description", "category", "reporter"] as const) {
         if (changes[key] !== undefined && changes[key] !== current[key]) {
           dbChanges[key] = changes[key];
         }
       }
 
       // Optimistic UI update so status changes reflect immediately
-      setTickets((prev) =>
-        prev.map((t) =>
-          t.id === id
-            ? { ...t, ...changes, updatedAt: nowIso, activity: [...newActivity, ...t.activity] }
-            : t,
-        ),
-      );
+      setTickets((prev) => prev.map((t) => (t.id === id ? { ...t, ...changes, updatedAt: nowIso, activity: [...newActivity, ...t.activity] } : t)));
 
-      const { error: updateError } = await supabase
-        .from('tickets')
-        .update(dbChanges)
-        .eq('id', id);
+      const { error: updateError } = await supabase.from("tickets").update(dbChanges).eq("id", id);
       if (newActivity.length > 0) {
-        await supabase.from('ticket_activity').insert(
+        await supabase.from("ticket_activity").insert(
           newActivity.map((a) => ({
             ticket_id: id,
             type: a.type,
@@ -252,7 +222,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const deleteTicket = useCallback(
     async (id: string) => {
       setTickets((prev) => prev.filter((t) => t.id !== id));
-      const { error: deleteError } = await supabase.from('tickets').delete().eq('id', id);
+      const { error: deleteError } = await supabase.from("tickets").delete().eq("id", id);
       if (deleteError) {
         await fetchAll();
         throw deleteError;
@@ -269,16 +239,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
           t.id === id
             ? {
                 ...t,
-                comments: [
-                  ...t.comments,
-                  { id: `local-${nowIso}`, author: profile.name, content, createdAt: nowIso },
-                ],
+                comments: [...t.comments, { id: `local-${nowIso}`, author: profile.name, content, createdAt: nowIso }],
                 updatedAt: nowIso,
                 activity: [
                   {
                     id: `local-${nowIso}-c`,
-                    type: 'comment' as const,
-                    message: 'added a comment',
+                    type: "comment" as const,
+                    message: "added a comment",
                     actor: profile.name,
                     createdAt: nowIso,
                   },
@@ -288,15 +255,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
             : t,
         ),
       );
-      const { error: commentError } = await supabase.from('ticket_comments').insert({
+      const { error: commentError } = await supabase.from("ticket_comments").insert({
         ticket_id: id,
         author: profile.name,
         content,
       });
-      await supabase.from('ticket_activity').insert({
+      await supabase.from("ticket_activity").insert({
         ticket_id: id,
-        type: 'comment',
-        message: 'added a comment',
+        type: "comment",
+        message: "added a comment",
         actor: profile.name,
       });
       if (commentError) {
@@ -324,7 +291,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetToMockData = useCallback(async () => {
-    const { error: deleteError } = await supabase.from('tickets').delete().neq('id', '');
+    const { error: deleteError } = await supabase.from("tickets").delete().neq("id", "");
     if (deleteError) throw deleteError;
     const rows = initialTickets.map((t) => ({
       id: t.id,
@@ -355,9 +322,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         created_at: a.createdAt,
       })),
     );
-    if (rows.length > 0) await supabase.from('tickets').insert(rows);
-    if (comments.length > 0) await supabase.from('ticket_comments').insert(comments);
-    if (activity.length > 0) await supabase.from('ticket_activity').insert(activity);
+    if (rows.length > 0) await supabase.from("tickets").insert(rows);
+    if (comments.length > 0) await supabase.from("ticket_comments").insert(comments);
+    if (activity.length > 0) await supabase.from("ticket_activity").insert(activity);
     await fetchAll();
   }, [fetchAll]);
 
@@ -387,6 +354,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
 export function useData(): DataContextValue {
   const ctx = useContext(DataContext);
-  if (!ctx) throw new Error('useData must be used within DataProvider');
+  if (!ctx) throw new Error("useData must be used within DataProvider");
   return ctx;
 }
